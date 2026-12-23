@@ -12,6 +12,6 @@ window.CASINO_DB_CONFIG = {
   branch: '',
   file: 'members.json',
   pinHash: '',
-  supabaseUrl: 'https://gelwbgozeoatuvjsriui.supabase.co',   // z.B. https://abcdxyz.supabase.co
-  supabaseKey: 'sb_publishable_zXb9RsaoVD12BPEvDMkZyg_OaMU_9-s'    // "Publishable"/anon Key (darf öffentlich sein)
+  supabaseUrl: 'https://gelwbgozeoatuvjriui.supabase.co',   // z.B. https://abcdxyz.supabase.co
+  supabaseKey: 'sb_publishable_zXb9RsaoVD12BPvDMkZyg_OaMU_9-s'    // "Publishable"/anon Key (darf öffentlich sein)
 };
