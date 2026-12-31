@@ -1,0 +1,770 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>kodex.lol</title>
+  <link rel="icon" type="image/png" href="images/lol.png">
+  <style>
+    @font-face {
+      font-family: 'GothicWar';
+      src: url('fonts/Gothic War.otf') format('opentype');
+      font-display: swap;
+    }
+    @font-face {
+      font-family: 'Bilbo';
+      src: url('fonts/bilboregular.ttf') format('truetype');
+      font-display: swap;
+    }
+    @font-face {
+      font-family: 'Schizoid';
+      src: url('fonts/Schizoid Personality.otf') format('opentype');
+      font-display: swap;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    :root {
+      /* pixel cursors: c1 gate, c2 inside, c3 hover/clickable. .ani preferred, .cur fallback */
+      --cur-gate: url('cursors/c1.ani') 4 3, url('cursors/c1.cur') 4 3, auto;
+      --cur-main: url('cursors/c2.cur') 16 16, auto;
+      --cur-hover: url('cursors/c3.ani') 16 16, url('cursors/c3.cur') 16 16, pointer;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #000;
+      color: #e6e2da;
+      font-family: Georgia, 'Times New Roman', serif;
+      user-select: none;
+      cursor: var(--cur-main);
+    }
+    body.entered {
+      cursor: var(--cur-main);
+    }
+
+    #canvas-container {
+      position: fixed;
+      inset: 0;
+      z-index: 1;
+      width: 100%;
+      height: 100%;
+      cursor: inherit;
+      filter: grayscale(0.88) contrast(1.18) brightness(0.75);
+    }
+    #canvas-container.hovering-frame {
+      cursor: var(--cur-hover) !important;
+    }
+
+    body.entered #canvas-container:active:not(.hovering-frame) {
+      cursor: var(--cur-hover);
+    }
+
+    /* Grain, Bayer dither & flicker layers (from xdxdxd.html) */
+    .matrix,
+    .matrix3,
+    .flicker {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 1.8s ease;
+    }
+    .matrix {
+      z-index: 5;
+      background-image: url('images/bayer.png');
+      background-size: 0.5em;
+      background-attachment: fixed;
+      filter: contrast(0.45);
+      mix-blend-mode: color-dodge;
+      image-rendering: pixelated;
+    }
+    body.entered .matrix { opacity: 0.7; }
+
+    .matrix3 {
+      z-index: 6;
+      background-image: url('images/bayer.png');
+      background-size: 0.5em;
+      background-attachment: fixed;
+      filter: grayscale();
+      mix-blend-mode: color-dodge;
+      image-rendering: pixelated;
+    }
+    body.entered .matrix3 { opacity: 0.3; }
+
+    /* Black veil at 0-5% = the same dimming as a brightness filter, without re-filtering the screen */
+    .flicker {
+      z-index: 6000;
+      background: #000;
+      transition: none;
+    }
+    body.entered .flicker { animation: flicker 0.15s infinite alternate; }
+    @keyframes flicker {
+      from { opacity: 0; }
+      to { opacity: 0.05; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      body.entered .flicker { animation: none; }
+    }
+    :focus-visible { outline: 1px solid #fff; outline-offset: 3px; }
+
+    .vignette {
+      position: fixed;
+      inset: 0;
+      z-index: 7;
+      pointer-events: none;
+      background: radial-gradient(ellipse at center, transparent 48%, rgba(0, 0, 0, 0.78) 100%);
+    }
+
+    /* Enter screen: "loading", then chrome ENTER over the blurred scene (js/enter.js) */
+    #canvas-container { transition: filter 1.5s cubic-bezier(.4, 0, .2, 1) 0.25s, transform 1.5s cubic-bezier(.4, 0, .2, 1) 0.25s; }
+    body.entered #canvas-container { filter: blur(0px) grayscale(0.88) contrast(1.18) brightness(0.75) contrast(1.08); }
+    body:not(.entered) #canvas-container { filter: blur(6px) grayscale(0.88) contrast(1.18) brightness(0.95) contrast(1); transform: scale(1.03); }
+    .enter { position: fixed; inset: 0; z-index: 500; cursor: var(--cur-gate); }
+    .enter.ready { cursor: var(--cur-hover); }
+    .enter.leaving { pointer-events: none; }
+    .enter-word { position: absolute; inset: 0; }
+    .enter-word canvas { display: block; }
+    .enter-btn { position: absolute; left: 50%; top: 50%; width: 1px; height: 1px; padding: 0; border: 0; overflow: hidden; clip-path: inset(50%); }
+    .enter.plain .enter-btn {
+      width: auto; height: auto; clip-path: none; transform: translate(-50%, -50%);
+      background: none; color: var(--bone); font: 64px 'GothicWar', serif; cursor: var(--cur-hover);
+    }
+    .loader {
+      position: fixed; inset: 0; z-index: 9999; overflow: hidden;
+      background: #000; color: #c9c9c6; font: italic 13pt Georgia, serif; letter-spacing: 0.12em; cursor: var(--cur-gate);
+    }
+    /* Only transform and opacity move here, so it stays smooth while the scene is being built */
+    .loader-stars { position: absolute; left: 50%; top: 50%; translate: -50% -50%; animation: star-turn 260s linear infinite, star-in 1.2s ease-out both; }
+    .loader-stars:nth-of-type(2) { animation: star-turn 170s linear infinite, star-twinkle 3.4s ease-in-out infinite; }
+    .loader-stars:nth-of-type(3) { animation: star-turn 110s linear infinite, star-twinkle 5.2s ease-in-out -2s infinite; }
+    .loader-star { position: absolute; left: 50%; top: 50%; width: 120px; height: 120px; margin: -60px 0 0 -60px; transition: transform 0.95s cubic-bezier(0.6, 0, 0.9, 0.4); }
+    .loader-star svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; animation: star-breathe 2.8s ease-in-out infinite; }
+    .loader-star svg + svg { animation: star-spin 14s linear infinite; opacity: 0.35; }
+    .loader-star::before {
+      content: ''; position: absolute; inset: -70px; border-radius: 50%;
+      background: radial-gradient(closest-side, rgba(225, 225, 222, 0.2), rgba(225, 225, 222, 0.05) 45%, transparent);
+      animation: star-breathe 2.8s ease-in-out infinite;
+    }
+    .loader-foot { position: absolute; left: 0; right: 0; top: calc(50% + 104px); padding: 0 20px; text-align: center; transition: opacity 0.35s ease; }
+    .loader-track { width: 130px; height: 1px; margin: 16px auto 0; background: rgba(255, 255, 255, 0.14); opacity: 0; transition: opacity 0.4s ease; }
+    .loader.measured .loader-track { opacity: 1; }
+    .loader-bar { height: 100%; background: #dededb; transform: scaleX(0); transition: transform 0.35s ease-out; }
+    .loader-percent { margin-top: 12px; font-size: 11pt; font-variant-numeric: tabular-nums lining-nums; color: #8f8f8c; }
+    .loader.failed .loader-percent { display: none; }
+    .loader-reveal { position: absolute; inset: 0; width: 100%; height: 100%; }
+    .loader.opening { background: none; pointer-events: none; }
+    .loader.opening .loader-stars { display: none; }
+    .loader.opening .loader-foot { opacity: 0; }
+    .loader.opening .loader-star { transform: scale(0.5) rotate(180deg); }
+    .loader.opened .loader-star { visibility: hidden; }
+    .loader.faded { opacity: 0; pointer-events: none; transition: opacity 0.6s ease; }
+    .loader.failed .loader-star, .loader.failed .loader-track { opacity: 0.25; }
+    @keyframes star-turn { to { transform: rotate(360deg); } }
+    @keyframes star-spin { from { transform: rotate(45deg) scale(0.85); } to { transform: rotate(405deg) scale(0.85); } }
+    @keyframes star-in { from { opacity: 0; } }
+    @keyframes star-twinkle { 0%, 100% { opacity: 1; } 50% { opacity: 0.3; } }
+    @keyframes star-breathe { 0%, 100% { transform: scale(0.86); } 50% { transform: scale(1.06); } }
+    @media (prefers-reduced-motion: reduce) {
+      .loader-stars, .loader-stars:nth-of-type(n), .loader-star svg, .loader-star::before { animation: none; }
+      .loader-star svg + svg { display: none; }
+    }
+
+    /* Minimal Clean HUD (matches xdxdxd.html aesthetic) */
+
+
+    /* Archives btn, site-sign, palette (from xdxdxd.html) */
+
+    .site-sign {
+      position: fixed;
+      bottom: 20px; left: 20px;
+      z-index: 600;
+      font-family: 'Bilbo', serif;
+      font-size: 26pt;
+      letter-spacing: 1px;
+      color: rgba(255,255,255,0.5);
+      pointer-events: auto;
+      cursor: var(--cur-hover);
+      user-select: none;
+      transition: color 0.3s ease;
+    }
+    .site-sign:hover {
+      color: #fff;
+    }
+
+    .palette-overlay {
+      position: fixed;
+      top: 0; left: 0;
+      width: 100%; height: 100%;
+      z-index: 8000;
+      background: rgba(0,0,0,0.6);
+      backdrop-filter: blur(6px);
+      display: flex;
+      justify-content: center;
+      align-items: flex-start;
+      padding-top: 18vh;
+      opacity: 0;
+      visibility: hidden;
+      transition: opacity 0.25s ease;
+    }
+    .palette-overlay.show { opacity: 1; visibility: visible; }
+    .palette {
+      position: relative;
+      width: 480px;
+      max-width: calc(100vw - 40px);
+      background: rgba(12,12,14,0.94);
+      border: 1px solid rgba(255,255,255,0.16);
+      border-radius: 14px;
+      box-shadow: 0 24px 80px rgba(0,0,0,0.6), 0 0 0 1px rgba(0,0,0,0.6);
+      padding: 14px 14px 12px;
+      overflow: hidden;
+    }
+    .palette-inputrow {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 2px 4px 10px;
+      border-bottom: 1px solid rgba(255,255,255,0.14);
+    }
+    .palette-prompt { color: #fff; font-size: 14pt; font-weight: 700; user-select: none; }
+    .palette input {
+      flex: 1; min-width: 0; background: transparent; border: none; outline: none;
+      color: #fff; font-size: 12pt; font-style: italic; letter-spacing: 1px; padding: 6px 2px;
+    }
+    .palette-results { margin-top: 8px; display: flex; flex-direction: column; gap: 4px; max-height: 300px; overflow-y: auto; }
+    .palette-row {
+      display: flex; justify-content: space-between; align-items: baseline; gap: 12px;
+      padding: 8px 12px; border-radius: 8px; font-size: 10pt; font-style: italic; letter-spacing: 1px; color: #fff; cursor: var(--cur-hover);
+    }
+    .palette-row .palette-hint { font-size: 8.5pt; opacity: 0.5; white-space: nowrap; }
+    .palette-row.sel, .palette-row:hover { background: rgba(255,255,255,0.95); color: #000; }
+    .palette-row.sel .palette-hint { opacity: 0.7; }
+    .palette-empty { padding: 10px; font-size: 10pt; font-style: italic; letter-spacing: 1px; color: rgba(255,255,255,0.4); text-align: center; }
+    .palette-foot { margin-top: 10px; font-size: 8pt; letter-spacing: 1px; font-style: italic; color: rgba(255,255,255,0.35); text-align: center; }
+    .palette-foot .kbd { display: inline-block; padding: 1px 5px; border: 1px solid rgba(255,255,255,0.2); border-radius: 3px; font-style: normal; }
+
+    /* Audio Controls (from xdxdxd.html) */
+    .audio-controls {
+      position: fixed;
+      bottom: 20px;
+      right: 20px;
+      z-index: 600;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      pointer-events: auto;
+      opacity: 0;
+      visibility: hidden;
+      transition: opacity 0.5s ease, visibility 0.5s ease;
+    }
+    .audio-controls.visible { opacity: 1; visibility: visible; }
+    .audio-controls.in-card {
+      position: absolute;
+      top: calc(100% + 34px);
+      left: 0;
+      right: 0;
+      bottom: auto;
+      justify-content: space-between;
+      gap: 6px;
+    }
+    .audio-controls.in-card .np-track {
+      display: none;
+    }
+    .audio-controls.in-card .vol-slider {
+      width: 64px;
+    }
+    .audio-controls.in-card .skip-btn {
+      margin-left: auto;
+    }
+    .vol-ctl { display: flex; align-items: center; gap: 7px; pointer-events: auto; }
+    .vol-btn svg { width: 15px; height: 15px; display: block; overflow: visible; }
+    .vol-btn .vol-speaker { fill: currentColor; }
+    .vol-btn .vol-wave,
+    .vol-btn .vol-mute { fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; }
+    .vol-btn .vol-mute { display: none; }
+    .vol-ctl.muted .vol-wave { display: none; }
+    .vol-ctl.muted .vol-mute { display: block; }
+    .vol-ctl.muted .vol-btn { color: rgba(255, 255, 255, 0.35); }
+
+    /* Profile Views (matched to xdxdxd.html) */
+    .profile-view {
+      position: fixed;
+      inset: 0;
+      z-index: 550;
+      display: flex;
+      flex-direction: row;
+      align-items: center;
+      justify-content: center;
+      gap: 60px;
+      background: rgba(0, 0, 0, 0.42);
+      backdrop-filter: blur(8px);
+      visibility: hidden;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.6s ease, visibility 0.6s ease;
+    }
+    .profile-view.active { visibility: visible; opacity: 1; pointer-events: auto; }
+    /* The card rises into place, then the details follow */
+    @media (prefers-reduced-motion: no-preference) {
+      .profile-card, .profile-info { transition: opacity 0.4s ease, transform 0.4s ease; }
+      .profile-view:not(.active) .profile-card { opacity: 0; transform: translateY(26px) scale(0.95); }
+      .profile-view:not(.active) .profile-info { opacity: 0; transform: translateX(-22px); }
+      .profile-view.active .profile-card { transition: opacity 0.7s ease 0.15s, transform 1s cubic-bezier(0.16, 1, 0.3, 1) 0.15s; }
+      .profile-view.active .profile-info { transition: opacity 0.7s ease 0.4s, transform 1s cubic-bezier(0.16, 1, 0.3, 1) 0.4s; }
+    }
+    .profile-card {
+      position: relative;
+      width: 260px;
+      height: 400px;
+      flex-shrink: 0;
+      background: rgba(0, 0, 0, 0.85);
+      outline: 1px solid rgba(255, 255, 255, 0.25);
+      box-shadow: 0 0 32px rgba(255, 255, 255, 0.08), 0 18px 50px rgba(0, 0, 0, 0.85);
+      overflow: visible;
+    }
+    .profile-card .card-image {
+      width: 100%; height: 100%; object-fit: cover; display: block;
+    }
+    #profile-plakka .card-image { object-position: 55% 50%; }
+    /* An open profile shows the picture as it is: the grain and gloom belong to the frames */
+    body.profile-open .flicker { animation: none; }
+    .track-progress { position: absolute; top: calc(100% + 10px); left: 0; width: 100%; z-index: 3; }
+    .profile-info { display: flex; flex-direction: column; max-width: 320px; }
+    .profile-name { font-family: 'Bilbo', serif; font-size: 28pt; font-weight: normal; margin: 0; letter-spacing: 1px; color: #fff; }
+    .profile-tagline { font-size: 11pt; opacity: 0.45; font-style: italic; margin: 6px 0 24px 0; color: #fff; line-height: 1.5; }
+    .profile-tagline:empty { display: none; }
+    .profile-name + .profile-links { margin-top: 22px; }
+    .profile-links { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+
+
+
+
+    /* ---------- Interface ---------- */
+    :root { --bone: #ece6da; }
+    #hud {
+      position: fixed;
+      bottom: 24px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 560; /* over the enter screen and open profiles */
+      display: flex;
+      align-items: center;
+      gap: 30px;
+      padding: 10px 44px 14px;
+      /* No box: just a soft shadow, so the words read over the bright stone */
+      background: radial-gradient(closest-side, rgba(0, 0, 0, 0.78), rgba(0, 0, 0, 0.5) 60%, transparent);
+      opacity: 0;
+      visibility: hidden;
+      transition: opacity 0.5s ease, visibility 0.5s ease;
+    }
+    #hud.visible {
+      opacity: 1;
+      visibility: visible;
+    }
+    .hud-btn {
+      background: none;
+      color: rgba(255, 255, 255, 0.5);
+      border: none;
+      border-bottom: 1px solid transparent;
+      padding: 3px 2px;
+      font-family: Georgia, serif;
+      font-size: 10pt;
+      font-style: italic;
+      letter-spacing: 0.12em;
+      cursor: var(--cur-hover);
+      transition: color 0.25s ease, border-color 0.25s ease, text-shadow 0.25s ease;
+    }
+    .hud-btn:hover,
+    .hud-btn.active {
+      color: #fff;
+      border-bottom-color: rgba(255, 255, 255, 0.75);
+      text-shadow: 0 0 12px rgba(255, 255, 255, 0.35);
+    }
+    /* The menu: same lettering as the frames, with the loading screen's star under the current one */
+    #hud .hud-btn {
+      position: relative;
+      padding: 4px 2px 8px;
+      border: 0;
+      font: 17pt/1 'GothicWar', serif;
+      letter-spacing: 0.03em;
+      color: #b5b2ab;
+      text-shadow: 0 1px 6px #000;
+      transition: color 0.25s ease, opacity 0.25s ease, text-shadow 0.25s ease;
+    }
+    #hud .hud-btn::after {
+      content: '';
+      position: absolute;
+      left: 50%;
+      bottom: -7px;
+      width: 13px;
+      height: 13px;
+      margin-left: -6.5px;
+      background: #ecece9;
+      clip-path: polygon(50% 0, 58% 42%, 100% 50%, 58% 58%, 50% 100%, 42% 58%, 0 50%, 42% 42%);
+      opacity: 0;
+      transform: scale(0) rotate(-90deg);
+      transition: opacity 0.3s ease, transform 0.4s cubic-bezier(0.2, 0.8, 0.2, 1);
+    }
+    #hud:hover .hud-btn:not(:hover):not(.active) { opacity: 0.55; }
+    #hud .hud-btn:hover,
+    #hud .hud-btn.active { color: #fff; text-shadow: 0 1px 6px #000, 0 0 16px rgba(255, 255, 255, 0.4); }
+    #hud .hud-btn:hover::after { opacity: 0.5; transform: scale(0.6); }
+    #hud .hud-btn.active::after { opacity: 1; transform: none; }
+    #window-hint {
+      position: fixed;
+      bottom: 78px;
+      left: 50%;
+      transform: translate(-50%, 5px);
+      z-index: 20;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-family: Georgia, serif;
+      font-size: 8.5pt;
+      font-style: italic;
+      letter-spacing: 0.2em;
+      color: rgba(255, 255, 255, 0.42);
+      pointer-events: none;
+      opacity: 0;
+      visibility: hidden;
+      transition: opacity 0.4s ease, transform 0.4s ease, visibility 0.4s ease;
+      text-shadow: 0 1px 10px rgba(0, 0, 0, 0.9);
+      white-space: nowrap;
+    }
+    #window-hint::before,
+    #window-hint::after {
+      content: "";
+      width: 16px;
+      height: 1px;
+      background: rgba(255, 255, 255, 0.22);
+    }
+    #window-hint.visible {
+      opacity: 1;
+      visibility: visible;
+      transform: translate(-50%, 0);
+    }
+    .archives-btn {
+      position: fixed;
+      top: 20px; right: 20px;
+      z-index: 600;
+      background: rgba(0,0,0,0.9);
+      border: 1px dotted rgba(255,255,255,0.3);
+      color: #fff;
+      font-size: 10pt;
+      cursor: var(--cur-hover);
+      padding: 4px 14px;
+      font-style: italic;
+      letter-spacing: 1px;
+      text-decoration: none;
+      transition: all 0.3s ease;
+    }
+    .archives-btn:hover {
+      background: rgba(255,255,255,0.95);
+      color: #000;
+      border: 1px solid #fff;
+    }
+    .skip-btn {
+      background: rgba(0, 0, 0, 0.9);
+      border: 1px dotted rgba(255, 255, 255, 0.3);
+      color: #fff;
+      font-family: Georgia, serif;
+      font-size: 10pt;
+      cursor: var(--cur-hover);
+      padding: 4px 10px;
+      outline: none;
+      font-style: italic;
+      transition: all 0.3s ease;
+      letter-spacing: 1px;
+      pointer-events: auto;
+    }
+    .skip-btn:hover {
+      background: rgba(255, 255, 255, 0.95);
+      color: #000;
+      border: 1px solid #fff;
+    }
+    .np-track {
+      font-family: Georgia, serif;
+      font-size: 9pt;
+      font-style: italic;
+      letter-spacing: 0.08em;
+      color: rgba(255, 255, 255, 0.45);
+      max-width: 280px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      pointer-events: none;
+    }
+    .vol-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 16px;
+      height: 16px;
+      padding: 0;
+      background: none;
+      border: none;
+      color: rgba(255, 255, 255, 0.6);
+      cursor: var(--cur-hover);
+      outline: none;
+      transition: color 0.25s ease;
+    }
+    .vol-btn:hover { color: #fff; }
+    .vol-slider {
+      -webkit-appearance: none;
+      appearance: none;
+      --v: 25%;
+      width: 92px;
+      height: 16px;
+      margin: 0;
+      padding: 0;
+      background: transparent;
+      cursor: var(--cur-hover);
+      outline: none;
+    }
+    .vol-slider::-webkit-slider-runnable-track {
+      height: 1px;
+      background: linear-gradient(to right, #fff 0 var(--v), rgba(255, 255, 255, 0.22) var(--v) 100%);
+    }
+    .vol-slider::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 6px;
+      height: 6px;
+      margin-top: -2.5px;
+      background: #fff;
+      border: none;
+      transform: rotate(45deg);
+      transition: background 0.2s ease;
+    }
+    .vol-slider:hover::-webkit-slider-thumb { background: #fff; }
+    .vol-slider::-moz-range-track { height: 1px; background: rgba(255, 255, 255, 0.22); }
+    .vol-slider::-moz-range-progress { height: 1px; background: #fff; }
+    .vol-slider::-moz-range-thumb { width: 6px; height: 6px; background: #fff; border: none; border-radius: 0; transform: rotate(45deg); }
+    .track-progress-bar { width: 100%; height: 3px; background: #000; outline: 1px solid #222; overflow: hidden; cursor: var(--cur-hover); }
+    .track-progress-fill { height: 100%; background: #fff; width: 0%; }
+    .track-time { margin-top: 6px; font-family: 'Courier New', monospace; font-size: 8pt; letter-spacing: 0.12em; color: rgba(255, 255, 255, 0.42); user-select: none; }
+    .profile-links a {
+      font-family: Georgia, serif; font-size: 10pt; color: #fff; text-decoration: none;
+      padding: 6px 14px; outline: 1px dotted rgba(255, 255, 255, 0.25); background: rgba(0, 0, 0, 0.9);
+      width: fit-content; transition: all 0.3s ease; cursor: var(--cur-hover); letter-spacing: 1px;
+    }
+    .profile-links a:hover { background: rgba(255, 255, 255, 0.95); color: #000; outline: 1px solid #fff; }
+    .profile-links a::after { margin-left: 7px; opacity: 0.55; font-size: 8pt; }
+    .profile-links a[target="_blank"]::after { content: '\2197'; }
+    .profile-links a.copy-link::after { content: 'copy'; font-size: 7pt; letter-spacing: 0.12em; }
+    .back-btn {
+      position: fixed;
+      top: 20px;
+      left: 20px;
+      z-index: 600;
+      background: none;
+      border: none;
+      color: #fff;
+      font-family: Georgia, serif;
+      font-size: 10pt;
+      font-style: italic;
+      cursor: var(--cur-hover);
+      padding: 4px 10px;
+      outline: 1px dotted rgba(255, 255, 255, 0.3);
+      transition: all 0.3s ease;
+      visibility: hidden;
+      opacity: 0;
+    }
+    .back-btn.visible { visibility: visible; opacity: 1; }
+    .back-btn.in-card {
+      position: absolute;
+      bottom: calc(100% + 10px);
+      left: 0;
+      top: auto;
+      background: rgba(0, 0, 0, 0.9);
+    }
+    .back-btn:hover { background: rgba(255, 255, 255, 0.95); color: #000; outline: 1px solid #fff; }
+    .unfocus-btn {
+      position: fixed;
+      top: 20px;
+      left: 20px;
+      z-index: 600;
+      background: rgba(0, 0, 0, 0.9);
+      border: 1px dotted rgba(255, 255, 255, 0.3);
+      color: #fff;
+      font-family: Georgia, serif;
+      font-size: 10pt;
+      font-style: italic;
+      cursor: var(--cur-hover);
+      padding: 4px 12px;
+      letter-spacing: 1px;
+      transition: all 0.3s ease;
+      visibility: hidden;
+      opacity: 0;
+    }
+    .unfocus-btn.visible { visibility: visible; opacity: 1; }
+    .unfocus-btn:hover {
+      background: rgba(255, 255, 255, 0.95);
+      color: #000;
+      border: 1px solid #fff;
+    }
+    .copy-toast {
+      position: fixed;
+      bottom: 64px;
+      left: 50%;
+      transform: translateX(-50%);
+      color: rgba(255, 255, 255, 0.78);
+      font-size: 9pt;
+      font-style: italic;
+      letter-spacing: 0.1em;
+      white-space: nowrap;
+      z-index: 7000;
+      opacity: 0;
+      visibility: hidden;
+      transition: opacity 0.3s ease;
+      pointer-events: none;
+      text-shadow: 0 1px 10px rgba(0, 0, 0, 0.9);
+    }
+    .copy-toast.show { opacity: 1; visibility: visible; }
+
+    @media (max-width: 900px) {
+      .profile-view { flex-direction: column; gap: 30px; }
+      .profile-card { width: 180px; height: 280px; }
+      /* the player hangs below the card here, so leave it room */
+      .profile-info { align-items: center; text-align: center; margin-top: 56px; }
+      .profile-links { align-items: center; }
+      .skip-btn { white-space: nowrap; }
+      .audio-controls.in-card .vol-slider { width: 48px; }
+    }
+
+    /* Stacked profiles stay clear of the menu, which is always on screen */
+    @media (max-width: 900px) {
+      .profile-view { padding-bottom: 96px; }
+    }
+    @media (max-width: 900px) and (max-height: 780px) {
+      .profile-view { gap: 14px; }
+      .profile-card { width: 140px; height: 190px; }
+      .profile-info { margin-top: 48px; }
+      .profile-tagline { margin-bottom: 14px; }
+      .profile-name + .profile-links { margin-top: 14px; }
+    }
+
+    /* The menu and the player share the bottom edge: drop the track name, then stack them */
+    @media (max-width: 1240px) {
+      .audio-controls:not(.in-card) .np-track { display: none; }
+    }
+    @media (max-width: 760px) {
+      #hud { bottom: 52px; gap: 16px; padding: 8px 24px 12px; white-space: nowrap; }
+      #hud .hud-btn { padding: 8px 3px; font-size: 15pt; }
+      #window-hint { bottom: 112px; }
+      .site-sign { font-size: 20pt; bottom: 14px; left: 16px; }
+      .audio-controls:not(.in-card) { bottom: 18px; right: 16px; }
+      .copy-toast { bottom: 16px; }
+    }
+      #adminHit { position: fixed; right: 0; bottom: 0; width: 18px; height: 18px; z-index: 10000; opacity: 0; border: 0; cursor: var(--cur-hover); }
+    #admin { position: fixed; inset: 0; z-index: 10001; overflow: auto; background: rgba(0,0,0,.94); padding: 30px 16px; user-select: text; font: 11pt Georgia, serif; }
+    #admin .box { max-width: 560px; margin: 0 auto; display: flex; flex-direction: column; gap: 10px; }
+    #admin label { display: flex; flex-direction: column; gap: 3px; color: #aaa; }
+    #admin input, #admin button { font: inherit; color: #fff; background: #000; border: 1px solid #555; padding: 7px 10px; }
+    #admin button:hover { background: #fff; color: #000; }
+    #admin .row { display: flex; flex-wrap: wrap; gap: 8px; }
+    .song { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; color: #ccc; font-style: italic; font-size: 10pt; }
+    .song img { width: 52px; height: 52px; object-fit: cover; outline: 1px solid #444; }
+  </style>
+</head>
+<body>
+  <div id="canvas-container"></div>
+
+  <!-- Grain / dither / flicker layers (enabled after enter) -->
+  <div class="matrix" aria-hidden="true"></div>
+  <div class="matrix3" aria-hidden="true"></div>
+  <div class="flicker" aria-hidden="true"></div>
+  <div class="vignette" aria-hidden="true"></div>
+
+  <!-- Enter screen (js/enter.js) -->
+  <div class="enter" id="enter">
+    <div class="enter-word" id="enterWord" aria-hidden="true"></div>
+    <button class="enter-btn" id="enterBtn" type="button" disabled>enter</button>
+  </div>
+  <!-- Loading screen (js/loader.js); its script sits here so the stars show before the big files arrive -->
+  <div class="loader" id="loader">
+    <canvas class="loader-stars" aria-hidden="true"></canvas>
+    <canvas class="loader-stars" aria-hidden="true"></canvas>
+    <canvas class="loader-stars" aria-hidden="true"></canvas>
+    <div class="loader-star" aria-hidden="true">
+      <svg viewBox="-60 -60 120 120"><path fill="#ecece9" d="M0-60Q6-6 60 0Q6 6 0 60Q-6 6-60 0Q-6-6 0-60Z"/></svg>
+      <svg viewBox="-60 -60 120 120"><path fill="#ecece9" d="M0-60Q6-6 60 0Q6 6 0 60Q-6 6-60 0Q-6-6 0-60Z"/></svg>
+    </div>
+    <div class="loader-foot">
+      <span id="loaderText" role="status">loading</span>
+      <div class="loader-track" aria-hidden="true"><div class="loader-bar" id="loaderBar"></div></div>
+      <div class="loader-percent" id="loaderPercent" aria-hidden="true">0%</div>
+    </div>
+  </div>
+  <script src="js/loader.js"></script>
+
+  <!-- Audio -->
+  <audio id="bgMusic" preload="auto" src="bg/Lil Peep - Angeldust (Instrumental).mp3" loop></audio>
+
+  <div id="window-hint">press a portrait</div>
+
+  <div id="hud">
+    <button class="hud-btn" id="btn-gate">gate</button>
+    <button class="hud-btn" id="btn-left"></button>
+    <button class="hud-btn" id="btn-front"></button>
+    <button class="hud-btn" id="btn-right"></button>
+    <button class="hud-btn" id="btn-plakka"></button>
+    <button class="hud-btn" id="btn-top"></button>
+  </div>
+
+  <button class="unfocus-btn" id="unfocusBtn" type="button">&larr; return</button>
+  <div class="site-sign" id="siteSign" title="change background">kodex.lol</div>
+
+  <div class="audio-controls" id="audioControls">
+    <span class="np-track" id="npTrack">Lil Peep - Angeldust (Instrumental).mp3</span>
+    <span class="vol-ctl" id="volCtl">
+      <button class="vol-btn" id="volBtn" type="button" title="mute" aria-label="mute">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path class="vol-speaker" d="M4 9.2h3.6L13 5v14l-5.4-4.2H4z"/>
+          <path class="vol-wave" d="M16 8.8a4.6 4.6 0 0 1 0 6.4"/>
+          <path class="vol-wave" d="M18.7 6.2a8.3 8.3 0 0 1 0 11.6"/>
+          <path class="vol-mute" d="M16.2 9.2l5.6 5.6M21.8 9.2l-5.6 5.6"/>
+        </svg>
+      </button>
+      <input class="vol-slider" id="volSlider" type="range" min="0" max="100" value="25" aria-label="volume">
+    </span>
+    <button class="skip-btn" id="skipBtn" type="button" style="display:none">skip song</button>
+  </div>
+
+  <!-- Command Palette (Alt + S, from xdxdxd.html) -->
+  <div class="palette-overlay" id="paletteOverlay">
+    <div class="palette">
+      <div class="palette-inputrow"><span class="palette-prompt">&gt;</span><input id="paletteInput" type="text" placeholder="search pages..." autocomplete="off" spellcheck="false"></div>
+      <div class="palette-results" id="paletteResults"></div>
+      <div class="palette-foot"><span class="kbd">up down</span> navigate · <span class="kbd">enter</span> open · <span class="kbd">esc</span> close</div>
+    </div>
+  </div>
+
+  <div id="profiles"></div>
+
+  <button class="back-btn" id="backBtn" type="button">&larr; return</button>
+  <div class="copy-toast" id="copyToast"></div>
+
+  <script src="js/three.min.js"></script>
+  <script src="js/GLTFLoader.js"></script>
+  <script src="js/meshopt_decoder.js"></script>
+  <script src="js/TTFLoader.js"></script>
+  <script src="js/opentype.min.js"></script>
+  <script src="js/gsap.min.js"></script>
+  <script src="js/enter.js"></script>
+  <script src="js/sky.js"></script>
+  <script src="js/gate.js"></script>
+  <script src="js/windows.js"></script>
+  <script src="js/portraits.js"></script>
+  <button id="adminHit" type="button" aria-label="admin"></button>
+  <script src="js/config.js"></script>
+  <script src="js/boot.js"></script>
+
+</body>
+</html>
